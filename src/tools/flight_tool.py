@@ -28,33 +28,39 @@ def clean_text(text):
     return text.strip()
 
 
-def country_name_to_code(clean_location:str):
-    text=clean_text(clean_location)
-    
-     # Check if the location is a country
+
+def country_name_to_code(clean_location: str):
+
+    text = clean_text(clean_location)
+
+    # Check country aliases
     if text in COUNTRY_ALIASES:
-        country_code = COUNTRY_ALIASES[text]
-        return country_code
-    
+        return COUNTRY_ALIASES[text]
+
+    # Try direct country lookup
     try:
         country = pycountry.countries.lookup(text)
-        country_code = country.alpha_2
-        return country_code
+        return country.alpha_2
+
     except LookupError:
         pass
-    
-    
+
+    # Search country names inside the location
     for country in pycountry.countries:
-        country_name=country.name().lower()
+
+        country_name = country.name.lower()
+
         if country_name in text:
             return country.alpha_2
-    
-    for alias,code in COUNTRY_ALIASES.items():
+
+    # Search country aliases inside the location
+    for alias, code in COUNTRY_ALIASES.items():
+
         if alias in text:
             return code
-        
-        
+
     return None
+
 
 
 # airport country match

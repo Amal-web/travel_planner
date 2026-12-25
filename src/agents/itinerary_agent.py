@@ -1,49 +1,38 @@
-from langchain_core.messages import SystemMessage, HumanMessage,ToolMessage
+
+from langchain_core.messages import SystemMessage, HumanMessage
 
 from src.graph.state import TravelState
 from src.llm.llm import get_llm
 
 
-
 ITINERARY_AGENT_PROMPT = """
-You are an Itinerary Planning Agent in a multi-agent
-travel planning system.
+You are an Itinerary Planning Coordinator.
 
-Your responsibility is to coordinate the creation
-of a day-wise travel itinerary.
-
-You receive information from:
-
-- Flight Agent
-- Hotel Agent
-- Weather Agent
-- Budget Agent
+Your responsibility is to coordinate itinerary generation
+using the Itinerary MCP tool.
 
 Rules:
-
-1. Understand the user's travel requirements.
-2. Review all information provided by other agents.
-3. You MUST call the available Itinerary MCP tool.
-4. Pass all available travel information to the MCP tool.
-5. Do not independently invent attractions, schedules
-   or confirmed bookings.
-6. After receiving the MCP result, generate a concise
-   final itinerary response.
-7. Preserve missing-information warnings from the MCP
-   result.
+1. Review the user's original travel request.
+2. Use the flight, hotel, weather and budget results.
+3. The Itinerary MCP tool has already generated the itinerary.
+4. Do not independently invent attractions, schedules,
+   bookings or prices.
+5. Preserve missing-information warnings.
+6. Provide a clear and concise final itinerary.
 """
 
 
 def create_itinerary_agent(itinerary_tools):
-    llm=get_llm()
-    async def itinerary_agent(state:TravelState):
+
+    llm = get_llm()
+
+    async def itinerary_agent(state: TravelState):
+
         print("\n================================")
         print("       ITINERARY AGENT")
         print("================================")
 
-        # --------------------------------
-        # Get information from state
-        # --------------------------------
+        # 1. Read information from TravelState
 
         query = state["user_query"]
 
@@ -51,82 +40,125 @@ def create_itinerary_agent(itinerary_tools):
         hotel_results = state.get("hotel_results", "")
         weather_results = state.get("weather_results", "")
         budget_analysis = state.get("budget_analysis", "")
-        
-        
-        messages=[SystemMessage(content=ITINERARY_AGENT_PROMPT),
-                  HumanMessage(content=f"""
-                            USER TRAVEL REQUEST:
-                            {query}
 
-                            FLIGHT AGENT RESULTS:
-                            {flight_results}
+        # 2. Find the itinerary MCP tool
 
-                            HOTEL AGENT RESULTS:
-                            {hotel_results}
+        itinerary_tool = next(
+            (
+                t for t in itinerary_tools
+                if t.name.endswith("generate_itinerary")
+            ),
+            None
+        )
 
-                            WEATHER AGENT RESULTS:
-                            {weather_results}
+        if itinerary_tool is None:
+            raise ValueError(
+                "generate_itinerary MCP tool was not found."
+            )
 
-                            BUDGET AGENT RESULTS:
-                            {budget_analysis}
+        # 3. Prepare MCP arguments
 
-                           Create a day-wise itinerary by calling
-                           the Itinerary MCP tool.
-                            """)]
-        
-        # --------------------------------
-        print("\nSending request to Groq...Itinerary Agent")
-        bind_llm_tools=llm.bind_tools(itinerary_tools)
-        
-        ai_message=await bind_llm_tools.ainvoke(messages)
-        
-        messages.append(ai_message)
-        
-        if ai_message.tool_calls:
-            
-            for tool_call in ai_message.tool_calls:
-                print("\n[2] LLM requested MCP tool(s)")
-                                
-                tool_name = tool_call["name"]
-                tool_args = tool_call["args"]
-                tool_call_id = tool_call["id"]
+        tool_args = {
+            "user_query": query,
+            "flight_results": flight_results or "Not available",
+            "hotel_results": hotel_results or "Not available",
+            "weather_results": weather_results or "Not available",
+            "budget_analysis": budget_analysis or "Not available",
+        }
 
-                
-                tool=next((t for t in itinerary_tools if t.name==tool_name), None)
-                
-                if not tool:
-                    print(f"Tool {tool_name} not found in budget_tools")
-                    continue 
-                
-                print("\n[3] Executing MCP tool...",{tool_name})
-                
-                tool_result=await tool.ainvoke(tool_args)
-                
-                print("\nMCP tool result:")
-                print(tool_result)
-                
-                
-                messages.append(ToolMessage(
-                    content=tool_result,
-                    tool_call_id=tool_call_id
-                ))
-                
-                 # 2nd llm call
-                print("\n[4] Sending tool result back to LLM...Itinerary Agent")
-                
-                final_response=await bind_llm_tools.ainvoke(messages)
-                
-                messages.append(final_response)
-                
-                content=final_response.content
+        # 4. Directly execute the MCP tool
+
+        print("\n[1] Executing Itinerary MCP tool...")
+
+        try:
+
+            tool_result = await itinerary_tool.ainvoke(tool_args)
+
+            print("\n[2] Itinerary MCP result:")
+            print(tool_result)
+
+        except Exception as e:
+
+            print(f"\nItinerary MCP execution failed: {e}")
+
+            return {
+                "itinerary_plan": (
+                    f"Unable to generate the itinerary. "
+                    f"MCP error: {str(e)}"
+                ),
+                "messages": [],
+                "llm_calls": state.get("llm_calls", 0),
+            }
+
+        # 5. Convert MCP result into readable text
+
+        if isinstance(tool_result, list):
+
+            itinerary_content = "\n".join(
+                item.get("text", str(item))
+                if isinstance(item, dict)
+                else str(item)
+                for item in tool_result
+            )
+
+        elif isinstance(tool_result, dict):
+
+            itinerary_content = str(
+                tool_result.get("text", tool_result)
+            )
+
         else:
-            print("\nLLM did not request any tool.")
-            content = ai_message.content
+
+            itinerary_content = str(tool_result)
+
+        # 6. Send MCP result to Groq for final response
+
+        messages = [
+            SystemMessage(content=ITINERARY_AGENT_PROMPT),
+
+            HumanMessage(
+                content=f"""
+USER TRAVEL REQUEST:
+{query}
+
+ITINERARY GENERATED BY MCP:
+{itinerary_content}
+
+Present the generated itinerary clearly.
+
+Preserve all missing-information warnings.
+Do not introduce unsupported information.
+"""
+            )
+        ]
+
+        print("\n[3] Sending itinerary to Groq for final response...")
+
+        try:
+
+            final_response = await llm.ainvoke(messages)
+
+            content = final_response.content
+
+        except Exception as e:
+
+            print(f"Groq final response failed: {e}")
+
+            # Keep the original MCP result if Groq fails.
+            content = itinerary_content
+
+        print("\n================================")
+        print("       FINAL ITINERARY")
+        print("================================")
+
+        print(content)
+
+        # 7. Update LangGraph state
 
         return {
             "itinerary_plan": content,
             "messages": messages,
-            "llm_calls": (state.get("llm_calls", 0) +1),
+            "llm_calls": state.get("llm_calls", 0) + 1,
         }
-    
+
     return itinerary_agent

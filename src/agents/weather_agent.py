@@ -19,6 +19,8 @@ Responsibilities:
 
 Rules:
 - Use MCP weather tools as the primary source for weather information.
+- Do not repeatedly search for the same weather information.
+- Once sufficient information is collected, stop calling tools.
 - Never fabricate weather data or forecasts.
 - Distinguish current weather from future forecasts.
 - Clearly mention unavailable or uncertain information.
@@ -75,11 +77,11 @@ def create_weather_agent(weather_tools):
         {hotel_results}
 
         Use the destination, travel dates, and hotel location
-        from the above information to provide relevant weather
-        recommendations.
+from the above information to provide relevant weather
+recommendations.
 
-        Focus on weather conditions that may affect the trip,
-        sightseeing, outdoor activities, and packing.
+Focus on weather conditions that may affect the trip,
+sightseeing, outdoor activities, and packing.
         """
     )
 ]
@@ -87,12 +89,27 @@ def create_weather_agent(weather_tools):
         bind_llm_tools=llm.bind_tools(weather_tools)
         
         print("\nSending request to Weather LLM...Weather Agent")
+        
+        llm_call_count=0
+        
+        max_iterations=5
+        
 
         ai_message = await bind_llm_tools.ainvoke(messages)
         
+        llm_call_count+=1
+        
         messages.append(ai_message)
         
-        if ai_message.tool_calls:
+        iteration=0
+        
+        while ai_message.tool_calls and iteration<max_iterations:
+            iteration+=1
+            print(
+                f"\n[{iteration}] LLM requested "
+                f"{len(ai_message.tool_calls)} MCP tool(s)"
+            )
+        
             for tool_call in ai_message.tool_calls:
                 print("\n[2] LLM requested MCP tool(s)")
                 
@@ -117,9 +134,14 @@ def create_weather_agent(weather_tools):
                 # ---------------------------------
                 
                 print("\n[3] Executing MCP tool...",{tool_name})
-                
-                tool_result=await tool.ainvoke(tool_args)
-                
+                try:
+                    tool_result=await tool.ainvoke(tool_args)
+                except Exception as e:
+                    print(f"Weather MCP execution failed: {e}")
+
+                    tool_result = (
+                        f"Weather tool execution failed: {str(e)}"
+                    )
                 print("\nMCP tool result:")
                 print(tool_result)
                 
@@ -130,21 +152,30 @@ def create_weather_agent(weather_tools):
                     )
                 )
                 
-                # 2nd llm call
-                print("\n[4] Sending tool result back to LLM...Weather Agent")
+            # 2nd llm call
+            print("\n[4] Sending tool result back to LLM...Weather Agent..")
 
-                final_response=await bind_llm_tools.ainvoke(messages)
-                
-                messages.append(final_response)
-                
-                content = final_response.content
+            ai_message=await bind_llm_tools.ainvoke(messages)
+            
+            llm_call_count+=1
+            messages.append(ai_message)
+        if ai_message.tool_calls:
+            content = (
+                "Weather analysis could not be completed "
+                "because the maximum tool-calling iterations "
+                "were reached."
+            )
+
+            print("\nMaximum tool iterations reached.")
         else:
-            print("\nLLM did not request any tool.")
+            
+                
             content = ai_message.content
+            print(f"\nFinal Weather Agent response: {content}")
             
         return {
             "weather_results": content,
             "messages":messages,
-            "llm_calls":(state.get("llm_count",0)+1)
+            "llm_calls":(state.get("llm_calls",0)+llm_call_count)
         }
     return weather_agent

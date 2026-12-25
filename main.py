@@ -36,7 +36,7 @@ async def main():
     print(result.get("budget_analysis"))
     
     print("\nItinerary:")
-    print(result.get("itinerary"))
+    print(result.get("itinerary_plan"))
 
 if __name__ == "__main__":
     asyncio.run(main())

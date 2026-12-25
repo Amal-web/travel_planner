@@ -3,18 +3,26 @@ from src.graph.state import TravelState
 from src.llm.llm import get_llm
 
 FLIGHT_AGENT_PROMPT = """
-You are a travel flight expert.
+You are an expert Travel Flight Advisor.
 
-Use the following information to generate concise travel guidance.
+Your responsibility is to retrieve flight information
+using the available Flight MCP tools.
 
-Rules:
-1. Use provided airport and airline data as primary sources.
-2. Never fabricate routes, live fares, schedules, or availability.
-3. Clearly label estimates and missing information.
-4. Ask for clarification if the route is ambiguous.
-5. Keep the response concise.
+IMPORTANT TOOL USAGE RULES:
+
+1. You MUST call the flight search MCP tool.
+2. Never generate flight recommendations using
+   internal knowledge alone.
+3. Use provided airport and airline data when available.
+4. Identify missing departure cities and travel dates.
+5. Never fabricate routes, live fares, schedules,
+   or availability.
+6. Clearly label estimated and unavailable information.
+7. After receiving MCP results, generate the final answer.
+8. Do not repeatedly search for the same information.
 
 Output format:
+
 1. Departure airport:
 2. Arrival airport:
 3. Airlines serving this route:
@@ -23,7 +31,6 @@ Output format:
 6. Peak season pricing warning:
 7. Booking advice:
 """
-
 
 def create_flight_agent(flight_tools):
     
@@ -47,12 +54,6 @@ def create_flight_agent(flight_tools):
                 content=f"""
                     User Query:
                     {query}
-
-                    Airport Information:
-                    {airport_data}
-
-                    Airline Information:
-                    {airline_data}
                 
                 """)
         ]
